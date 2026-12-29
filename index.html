@@ -32,19 +32,24 @@ button.go{background:var(--go);color:#fff}
 #menu button.go,#pause button.go{background:#fff;color:#45178a;text-shadow:none}
 #menu button:disabled{opacity:.5;cursor:default}
 #menu :focus-visible,#pause :focus-visible{outline:3px solid #ffe36e;outline-offset:2px}
+#menu section{display:none}#menu section.on{display:block}
+#cards{display:flex;gap:10px;flex-wrap:wrap}#menu #cards button{flex:1;min-width:150px;padding:6px}#cards img{display:block;width:100%;border-radius:8px}
+#end{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,94%);max-height:96%;overflow:auto;padding:18px;display:none;white-space:pre-line;background:#8a5cd0;color:#fff;box-shadow:0 0 0 100vmax rgba(58,18,108,.45)}
+#end button{font:inherit;padding:8px 12px;border-radius:12px;border:0}
 </style></head><body>
 <canvas id="c"></canvas>
 <div id="menu" class="panel">
 <h1>Scramble Tag</h1>
-<div>Run, climb and bounce. Don’t be it. <small>Version 4</small></div>
-<label>Your name <input id="name" maxlength="12"></label>
-<label>Map <select id="map"><option value="0">Backyard</option><option value="1">Canyon</option></select></label>
-<label>Graphics <select id="gfx"><option value="0.5">Fast (old PCs)</option><option value="0.3">Fastest</option><option value="1">Sharp</option></select></label>
-<button class="go" id="solo">Practise alone</button><button class="go" id="multi">Create game</button>
-<label>Join code <input id="code" maxlength="12" size="12" autocomplete="off" spellcheck="false" placeholder="5 characters"> <button id="join">Join game</button></label>
-<p id="net">Checking multiplayer…</p>
-<p><b>WASD</b> move, <b>Space</b> jump, <b>hold Space against a wall</b> to climb. Move the mouse to look (or drag, or use <b>arrow keys</b>). <b>R</b> returns to your last checkpoint. <b>Esc</b> pauses.</p>
+<input type="hidden" id="map" value="0">
+<section data-s="main"><label>Your name <input id="name" maxlength="12"></label><label>Graphics <select id="gfx"><option value="0.5" selected>Fast (old PCs)</option><option value="0.3">Fastest</option><option value="1">Sharp</option></select></label><button class="go" id="solo">Singleplayer</button><button class="go" id="multi">Multiplayer</button><p id="net">Checking multiplayer…</p><p><small><b>WASD</b> move, <b>Space</b> jump, hold it against a wall to climb. Mouse or arrows look, <b>R</b> respawns, <b>Esc</b> pauses. Version 6</small></p></section>
+<section data-s="maps"><p>Choose a map</p><div id="cards"></div><button data-go="main">Back</button></section>
+<section data-s="sopt"><label>Checkpoints to reach <select id="cps"><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option></select></label><label>Time allowed <select id="lim"><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option></select></label><button class="go" id="startsolo">Start</button><button data-go="maps">Back</button></section>
+<section data-s="mp"><button class="go" id="create">Create game</button><button class="go" data-go="join">Join game</button><br><button data-go="main">Back</button></section>
+<section data-s="rules"><label>Game ends <select id="rule"><option value="t" selected>When the match timer runs out</option><option value="s">When someone has been “it” for</option></select></label><label>Time <select id="val"><option value="60">1 minute</option><option value="120">2 minutes</option><option value="180" selected>3 minutes</option><option value="300">5 minutes</option></select></label><button class="go" data-go="max">Next</button><button data-go="maps">Back</button></section>
+<section data-s="max"><label>Player limit (2 to 25) <input id="max" type="number" min="2" max="25" value="8"></label><button class="go" id="host">Create game</button><button data-go="rules">Back</button></section>
+<section data-s="join"><label>Enter the join code <input id="code" maxlength="12" size="12" autocomplete="off" spellcheck="false" placeholder="5 characters"></label><button class="go" id="join">Join game</button><button data-go="mp">Back</button></section>
 </div>
+<div id="end" class="panel"><h1 id="etitle"></h1><p id="etext"></p><button class="go" id="home">Back to main menu</button></div>
 <div id="pause" class="panel"><h1>Paused</h1><div id="pinfo"></div><button class="go" id="resume">Resume</button><button id="back">Back to main menu</button></div>
 <div id="hud" class="panel"><span id="info"></span><div id="bar"><i id="sta"></i></div></div>
 <div id="board" class="panel"></div>
@@ -141,50 +146,79 @@ function step(dt){
  else me.y=ny;
  if(me.ground)me.sta=1}
 function clean(p){return p&&p.g===1&&[p.x,p.y,p.z,p.r,p.tn,p.s].every(Number.isFinite)}
+var cfg=null,ok=[],over=false,startAt=0,elapsed=0,sawHost=false,goal={n:3,t:60};
+function finish(title,text){
+ over=true;keys={};paused=false;$('pause').style.display='none';
+ if(document.pointerLockElement)document.exitPointerLock();
+ $('etitle').textContent=title;$('etext').textContent=text;$('end').style.display='block'}
+function clock(t){t=Math.max(0,Math.ceil(t));return Math.floor(t/60)+':'+('0'+t%60).slice(-2)}
 function netTick(dt){
- var peers=api.peers(),live={},ids=[],now=Date.now(),rows=[];
- peers.forEach(function(q){if(q.sameTab)myId=q.peer});
+ if(over)return;
+ var now=Date.now(),all=[],host=null,live={},ids=[],rows=[];
+ api.peers().forEach(function(q){if(q.sameTab)myId=q.peer;else if(clean(q.presence)){all.push(q);if(q.presence.h===1)host=q.presence}});
  if(!myId)return;
+ if(hosting){
+  var here=all.map(function(q){return q.peer});
+  ok=ok.filter(function(id){return id===myId||here.indexOf(id)>=0});
+  [myId].concat(here).forEach(function(id){if(ok.indexOf(id)<0&&ok.length<cfg.max)ok.push(id)})}
+ else{
+  if(!host){if(sawHost){menu();$('net').textContent='The game creator left, so the game ended.'}else $('info').textContent='Looking for game '+code+'…';return}
+  if(!sawHost){sawHost=true;joined=now}
+  if(!host.cfg||!Array.isArray(host.ok))return;
+  cfg={rule:host.cfg.rule==='s'?'s':'t',val:+host.cfg.val||180,max:+host.cfg.max||8};ok=host.ok;elapsed=+host.e||0;
+  if(ok.indexOf(myId)<0){if(ok.length>=cfg.max){menu();$('net').textContent='That game is full.'}return}}
  ids.push(myId);
- peers.forEach(function(q){
-  var p=q.presence;if(q.sameTab||!clean(p))return;
-  live[q.peer]=1;ids.push(q.peer);
-  var o=others[q.peer],name=String(p.n||'Player').slice(0,12);
-  if(!o){o=others[q.peer]={g:critter(0),name:name};o.g.userData.col=COL.indexOf(p.c)>=0?p.c:COL[0];label(o.g,name);o.g.position.set(p.x,p.y,p.z)}
+ all.forEach(function(q){
+  var p=q.presence,id=q.peer;if(ok.indexOf(id)<0)return;
+  live[id]=1;ids.push(id);
+  var o=others[id],name=String(p.n||'Player').slice(0,12);
+  if(!o){o=others[id]={g:critter(0),name:name};o.g.userData.col=COL.indexOf(p.c)>=0?p.c:COL[0];label(o.g,name);o.g.position.set(p.x,p.y,p.z)}
   var k=Math.min(1,dt*12),v=o.g.position;
   v.x+=(p.x-v.x)*k;v.y+=(p.y-v.y)*k;v.z+=(p.z-v.z)*k;o.g.rotation.y=p.r;
   if(p.tn>tag.n||(p.tn===tag.n&&String(p.it)<tag.it))tag={n:p.tn,it:String(p.it),since:now};
-  rows.push([o.name,p.s,q.peer])});
+  rows.push([o.name,p.s,id])});
  Object.keys(others).forEach(function(id){if(!live[id]){scene.remove(others[id].g);delete others[id]}});
  if(ids.length>1&&now-joined>2000){
   if(ids.indexOf(tag.it)<0){if(myId===ids.slice().sort()[0])tag={n:tag.n+1,it:myId,since:now}}
   else if(tag.it===myId){
    itTime+=dt;
-   if(now-tag.since>2000)Object.keys(others).some(function(id){
+   if(!paused&&now-tag.since>2000)Object.keys(others).some(function(id){
     var v=others[id].g.position;
     if(Math.hypot(v.x-me.x,v.y-me.y,v.z-me.z)<1.1){tag={n:tag.n+1,it:id,since:now};return true}})}}
  Object.keys(others).forEach(function(id){paint(others[id].g,id===tag.it)});
  rows.push([$('name').value+' (you)',itTime,myId]);
  rows.sort(function(a,b){return a[1]-b[1]});
- $('board').textContent='Least time as it wins\n'+rows.map(function(a){return(a[2]===tag.it?'IT  ':'')+a[0]+': '+Math.floor(a[1])+'s'}).join('\n');
- $('info').textContent='Join code: '+code+'\n'+(ids.length<2?'Waiting for friends…':tag.it===myId?(now-tag.since<2000?'You’re it! Get ready…':'You’re it! Tag someone.'):'Run away!')}
+ var list=rows.map(function(a){return(a[2]===tag.it?'IT  ':'')+a[0]+': '+Math.floor(a[1])+'s'}).join('\n');
+ var done=false;
+ if(hosting){
+  if(!startAt&&ids.length>1)startAt=now;
+  elapsed=startAt?(now-startAt)/1000:0;
+  done=startAt&&(cfg.rule==='t'?elapsed>=cfg.val:rows.some(function(a){return a[1]>=cfg.val}))}
+ else done=host.over===1;
+ $('board').textContent=ids.length+' of '+cfg.max+' players\n'+list;
+ $('info').textContent='Join code: '+code+'\n'+(cfg.rule==='t'?'Time left '+clock(cfg.val-elapsed):'Ends at '+cfg.val+'s as it')+'\n'+(ids.length<2?'Waiting for friends…':tag.it===myId?(now-tag.since<2000?'You’re it! Get ready…':'You’re it! Tag someone.'):'Run away!');
+ if(done){lastSend=0;finish(rows[0][2]===myId?'You win!':rows[0][0]+' wins!','Time spent as “it”\n'+list);if(hosting)send(performance.now(),1)}}
 var lastSend=0;
-function send(t){
- if(t-lastSend<70)return;lastSend=t;
- api.presence({g:1,n:$('name').value,c:myCol,x:+me.x.toFixed(2),y:+me.y.toFixed(2),z:+me.z.toFixed(2),r:+me.face.toFixed(2),tn:tag.n,it:tag.it,s:+itTime.toFixed(1)}).catch(function(){})}
+function send(t,end){
+ if(!api)return;
+ if(t-lastSend<100)return;lastSend=t;
+ var o={g:1,n:$('name').value,c:myCol,x:+me.x.toFixed(2),y:+me.y.toFixed(2),z:+me.z.toFixed(2),r:+me.face.toFixed(2),tn:tag.n,it:tag.it,s:+itTime.toFixed(1)};
+ if(hosting&&cfg){o.h=1;o.cfg=cfg;o.ok=ok;o.e=+elapsed.toFixed(1);o.over=end||over?1:0}
+ api.presence(o).catch(function(){})}
 function practise(){
- var c=M.checks[cp];
- marker.visible=!!c;
- if(c){marker.position.set(c[0],c[1]+1.2,c[2]);marker.rotation.y+=.03;
-  if(Math.hypot(me.x-c[0],me.z-c[2])<1.2&&Math.abs(me.y-c[1])<1){cp++;if(cp===M.checks.length){
-    var t=(Date.now()-start)/1000,k='best'+$('map').value,best=+store(k)||0;
-    if(!best||t<best)store(k,t.toFixed(1));start=-t}}}
- var el=start<0?-start:(Date.now()-start)/1000,b=store('best'+$('map').value);
- $('info').textContent=(cp<M.checks.length?'Checkpoint '+(cp+1)+' of '+M.checks.length:'Course done! Open the menu to retry')+'\nTime '+el.toFixed(1)+'s'+(b?'\nBest '+b+'s':'')}
+ if(over)return;
+ var c=M.checks[cp],el=(Date.now()-start)/1000;
+ if(el>=goal.t){finish('Time’s up','You reached '+cp+' of '+goal.n+' checkpoints.');return}
+ marker.visible=true;marker.position.set(c[0],c[1]+1.2,c[2]);marker.rotation.y+=.03;
+ if(Math.hypot(me.x-c[0],me.z-c[2])<1.2&&Math.abs(me.y-c[1])<1&&++cp>=goal.n){
+  var k='best'+$('map').value+'-'+goal.n,best=+store(k)||0;
+  if(!best||el<best){best=el;store(k,el.toFixed(1))}
+  finish('You made it!','Time: '+el.toFixed(1)+'s\nBest: '+best.toFixed(1)+'s');return}
+ $('info').textContent='Checkpoint '+(cp+1)+' of '+goal.n+'\nTime left '+clock(goal.t-el)}
 function leave(){if(off){api.leave().catch(function(){});off=null}api=null}
 function lock(){try{var p=$('c').requestPointerLock&&$('c').requestPointerLock();if(p&&p.catch)p.catch(function(){})}catch(e){}}
 function pause(){
- if(!playing||paused)return;paused=true;pausedAt=Date.now();keys={};
+ if(!playing||paused||over)return;paused=true;pausedAt=Date.now();keys={};
  $('pinfo').textContent=mode==='multi'?'Join code: '+code+'. The game keeps going while you’re paused.':'Your timer is stopped.';
  $('pause').style.display='block'}
 function resume(){if(paused&&start>0)start+=Date.now()-pausedAt;paused=false;$('pause').style.display='none';document.activeElement.blur();lock()}
@@ -206,13 +240,13 @@ function p2p(c,host){return new Promise(function(ok,fail){
   if(host){
    timer=setInterval(function(){
     var now=Date.now(),all={};
-    Object.keys(state).forEach(function(k){if(now-state[k].t>5000)delete state[k];else all[k]=state[k]});
+    Object.keys(state).forEach(function(k){if(now-state[k].t>15000)delete state[k];else all[k]=state[k]});
     all[id]={p:mine};
     Object.keys(conns).forEach(function(k){if(conns[k].open)conns[k].send(all)})},70);
    ready();return}
   var h=conns.host=peer.connect(P+c,{reliable:false});
   h.on('open',ready);h.on('data',function(d){list=d||{}});
-  h.on('close',function(){if(!closed&&done){menu();$('net').textContent='The game creator left, so the game ended.'}})});
+  h.on('close',function(){if(!closed&&done&&!over){menu();$('net').textContent='The game creator left, so the game ended.'}})});
  peer.on('connection',function(k){
   if(!host)return;conns[k.peer]=k;
   k.on('data',function(d){state[k.peer]={p:d,t:Date.now()}});
@@ -220,7 +254,7 @@ function p2p(c,host){return new Promise(function(ok,fail){
 })}
 function play(m){
  leave();mode=m;load(+$('map').value);cp=0;start=Date.now();tag={n:0,it:'',since:0};itTime=0;myId='';
- store('n',$('name').value);resize();
+ store('n',$('name').value);resize();over=false;startAt=0;elapsed=0;sawHost=false;ok=[];$('end').style.display='none';
  $('menu').style.display='none';$('hud').style.display='block';$('board').style.display=m==='multi'?'block':'none';
  $('board').textContent='Joining…';playing=true;paused=false;keys={};document.activeElement.blur();lock();
  if(m==='multi')(room?room.join('tag-'+code.toLowerCase()):p2p(code.toLowerCase(),hosting)).then(function(r){
@@ -228,22 +262,31 @@ function play(m){
    api=r;off=true;joined=Date.now();me.x=Math.random()*8-4;
   }).catch(function(e){if(mode!=='multi')return;menu();
    $('net').textContent=e&&e.type==='peer-unavailable'?'No game has that code. Check it and try again.':'Couldn’t connect. Check your internet and try again.'})}
-function menu(){playing=false;paused=false;mode=null;leave();if(document.pointerLockElement)document.exitPointerLock();$('pause').style.display='none';$('menu').style.display='block';$('hud').style.display=$('board').style.display='none'}
+function menu(){playing=false;paused=false;mode=null;leave();if(document.pointerLockElement)document.exitPointerLock();$('pause').style.display='none';$('end').style.display='none';go('main');$('menu').style.display='block';$('hud').style.display=$('board').style.display='none'}
 function resize(){ren.setPixelRatio(+$('gfx').value);ren.setSize(innerWidth,$('c').clientHeight,false);cam.aspect=innerWidth/$('c').clientHeight;cam.updateProjectionMatrix()}
-$('solo').onclick=function(){play('solo')};$('multi').onclick=function(){
+function go(n){[].forEach.call(document.querySelectorAll('#menu section'),function(e){e.className=e.getAttribute('data-s')===n?'on':''})}
+var flow='solo';
+[].forEach.call(document.querySelectorAll('[data-go]'),function(b){b.onclick=function(){
+ var n=b.getAttribute('data-go');if(n==='maps'&&flow==='solo'&&b.parentNode.getAttribute('data-s')==='maps')n='main';go(n)}});
+function toMaps(f){flow=f;document.querySelector('[data-s=maps] [data-go]').setAttribute('data-go',f==='solo'?'main':'mp');go('maps')}
+$('solo').onclick=function(){toMaps('solo')};$('multi').onclick=function(){go('mp')};$('create').onclick=function(){toMaps('multi')};
+$('startsolo').onclick=function(){goal={n:+$('cps').value,t:+$('lim').value};hosting=false;play('solo')};
+$('host').onclick=function(){
  var a='ABCDEFGHJKLMNPQRSTUVWXYZ',t='';for(var i=0;i<4;i++)t+=a[Math.floor(Math.random()*a.length)];
- code=(+$('map').value+1)+t;hosting=true;play('multi')};
+ code=(+$('map').value+1)+t;hosting=true;
+ cfg={rule:$('rule').value,val:+$('val').value,max:Math.max(2,Math.min(25,Math.round(+$('max').value)||8))};play('multi')};
 $('join').onclick=function(){
  var c=$('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
- if(!/^[12][A-Z]{4}$/.test(c)){$('net').textContent='Enter the 5-character code, like 1ABCD.';return}
- hosting=false;code=c;$('map').value=String(+c[0]-1);play('multi')};
+ if(!/^[12][A-Z]{4}$/.test(c)){$('code').value='';$('code').placeholder='Like 1ABCD';return}
+ hosting=false;cfg=null;code=c;$('map').value=String(+c[0]-1);play('multi')};
+$('home').onclick=menu;
 $('resume').onclick=resume;$('back').onclick=menu;
 document.addEventListener('pointerlockchange',function(){if(!document.pointerLockElement)pause()});
 document.addEventListener('mousemove',function(e){if(playing&&!paused&&document.pointerLockElement)look(e)});
 function look(e){yaw-=e.movementX*.004;pitch=Math.max(-.2,Math.min(1.3,pitch+e.movementY*.003))}$('gfx').onchange=resize;
-$('multi').disabled=$('join').disabled=true;
+$('multi').disabled=true;
 var use=window.claude&&window.claude.use?window.claude.use('room'):Promise.resolve(null);
-use.then(function(r){room=r;var can=!!(r||(!window.claude&&window.Peer));$('multi').disabled=$('join').disabled=!can;
+use.then(function(r){room=r;var can=!!(r||(!window.claude&&window.Peer));$('multi').disabled=!can;
  $('net').textContent=can?'Create a game and give friends the code, or enter theirs.':'Multiplayer couldn’t start in this browser. Practice still works.'});
 addEventListener('keydown',function(e){
  if(!playing||paused)return;
@@ -257,13 +300,24 @@ $('c').onpointerdown=function(e){if(!playing||paused)return;if(!document.pointer
 $('c').onpointerup=$('c').onpointercancel=function(){drag=false};
 $('c').onpointermove=function(e){if(drag&&!paused&&!document.pointerLockElement)look(e)};
 addEventListener('resize',resize);
-load(0);resize();
+['Backyard','Canyon'].forEach(function(name,i){
+ load(i);me.g.visible=marker.visible=false;
+ ren.setPixelRatio(1);ren.setSize(240,150,false);cam.aspect=1.6;cam.updateProjectionMatrix();
+ cam.position.set(18,24,28);cam.lookAt(0,0,0);ren.render(scene,cam);
+ var b=document.createElement('button'),img=new Image();img.src=ren.domElement.toDataURL();img.alt=name+' map';
+ b.appendChild(img);b.appendChild(document.createTextNode(name));
+ b.onclick=function(){$('map').value=String(i);go(flow==='solo'?'sopt':'rules')};$('cards').appendChild(b)});
+load(0);go('main');resize();
 var last=performance.now(),acc=0;
+// Keeps paused or minimised players in the match when the browser stops drawing.
+setInterval(function(){
+ var t=performance.now();
+ if(playing&&mode==='multi'&&api&&t-last>400){netTick(Math.min(2,(t-last)/1000));send(t);last=t}},500);
 (function loop(t){
  requestAnimationFrame(loop);
  var dt=Math.min(.1,Math.max(0,(t-last||0)/1000));last=t||last;
  if(playing){
-  if(!(paused&&mode==='solo'))acc+=dt;while(acc>=1/60){step(1/60);acc-=1/60}
+  if(!paused&&!over)acc+=dt;while(acc>=1/60){step(1/60);acc-=1/60}
   if(mode==='solo'){if(!paused)practise()}else{marker.visible=false;if(api){netTick(dt);send(t)}}
   $('sta').style.width=Math.max(0,me.sta*100)+'%'}
  me.g.position.set(me.x,me.y,me.z);me.g.rotation.y=me.face;paint(me.g,mode==='multi'&&tag.it===myId&&!!myId);
