@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Scramble Tag</title>
+<meta name="claude:search" content="A low-poly 3D tag game for the browser. Climb walls, bounce on pads, race through checkpoints alone, or play tag with friends on two small maps. Runs with a fast graphics mode for old PCs.">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600&family=Luckiest+Guy&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);--bg:#fff6d8;--ink:#20304a;--go:#e8552f;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1d2a44;--ink:#fdf3d0;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#1d2a44;--ink:#fdf3d0;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 Fredoka,Verdana,sans-serif}
+canvas#c{width:100%;height:100%;display:block;touch-action:none}
+h1{font:400 48px/1.1 "Luckiest Guy",Impact,sans-serif;letter-spacing:1px;text-shadow:0 4px 0 #45178a,0 8px 16px rgba(25,5,55,.5);margin:0 0 12px}
+.panel{background:var(--bg);color:var(--ink);border:3px solid var(--ink);border-radius:8px}
+#menu{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,94%);max-height:96%;overflow:auto;padding:18px}
+#menu label{display:block;margin:8px 0}
+select,input,button{font:inherit;color:var(--ink);background:var(--bg);border:2px solid var(--ink);border-radius:6px;padding:7px 10px}
+button{cursor:pointer;margin:4px 6px 0 0}
+button.go{background:var(--go);color:#fff}
+#pause{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(320px,94%);padding:18px;display:none;text-align:center}
+#pause button{display:block;width:100%;margin:8px 0 0}
+#code{width:9em;text-transform:uppercase}
+#hud,#board{position:fixed;top:8px;padding:8px 12px;display:none;white-space:pre-line}
+#hud{left:8px}#board{right:8px}
+#bar{height:8px;width:140px;border:1px solid var(--ink);margin-top:6px}#bar i{display:block;height:100%;background:var(--go)}
+#menu,#pause{color:#fff;background:linear-gradient(145deg,rgba(174,128,240,.74),rgba(133,84,210,.64));border:1px solid rgba(255,255,255,.45);border-radius:22px;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 0 0 100vmax rgba(58,18,108,.45),inset 0 1px 0 rgba(255,255,255,.5),0 18px 50px rgba(25,5,55,.45);text-shadow:0 1px 2px rgba(35,8,75,.6)}
+#menu input,#menu select,#menu button,#pause button{color:#fff;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.55);border-radius:12px}
+#menu select option{color:#2b1055;background:#fff}
+#menu button:hover,#pause button:hover{background:rgba(255,255,255,.3)}
+#menu button.go,#pause button.go{background:#fff;color:#45178a;text-shadow:none}
+#menu button:disabled{opacity:.5;cursor:default}
+#menu :focus-visible,#pause :focus-visible{outline:3px solid #ffe36e;outline-offset:2px}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="menu" class="panel">
+<h1>Scramble Tag</h1>
+<div>Run, climb and bounce. Don’t be it.</div>
+<label>Your name <input id="name" maxlength="12"></label>
+<label>Map <select id="map"><option value="0">Backyard</option><option value="1">Canyon</option></select></label>
+<label>Graphics <select id="gfx"><option value="0.5">Fast (old PCs)</option><option value="0.3">Fastest</option><option value="1">Sharp</option></select></label>
+<button class="go" id="solo">Practise alone</button><button class="go" id="multi">Create game</button>
+<label>Join code <input id="code" maxlength="5" autocomplete="off"> <button id="join">Join game</button></label>
+<p id="net">Checking multiplayer…</p>
+<p><b>WASD</b> move, <b>Space</b> jump, <b>hold Space against a wall</b> to climb. Move the mouse to look (or drag, or use <b>arrow keys</b>). <b>R</b> returns to your last checkpoint. <b>Esc</b> pauses.</p>
+</div>
+<div id="pause" class="panel"><h1>Paused</h1><div id="pinfo"></div><button class="go" id="resume">Resume</button><button id="back">Back to main menu</button></div>
+<div id="hud" class="panel"><span id="info"></span><div id="bar"><i id="sta"></i></div></div>
+<div id="board" class="panel"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+if(!window.THREE){$('net').textContent='The 3D library didn’t load. Reload the page.';return}
+var ren;
+try{ren=new THREE.WebGLRenderer({canvas:$('c'),antialias:false,powerPreference:'low-power'})}
+catch(e){$('net').textContent='This browser can’t draw 3D (no WebGL). Try an updated Chrome or Firefox.';return}
+// box: x, z, width, depth, height, colour, base y, bounce
+var MAPS=[
+{sky:0x8fd3ff,floor:0x6fbf4a,size:20,boxes:[
+[6,0,3,3,1,0xb5793f],[9,0,3,3,2,0xb5793f],[12,-1,3,4,3,0xb5793f],
+[12,-9,5,5,5,0xd9534f],[0,-11,8,4,4,0x4a7fd6],[-11,-10,4,4,6,0x8a5a33],
+[-11,-3,3,6,.5,0xf2c14e,5.5],[-10,8,6,6,3,0x9b6bd3],[0,9,2,2,.4,0xff4fa0,0,1],[2,13,6,3,5,0xf28c38]],
+checks:[[12,3,-1],[12,5,-9],[0,4,-11],[-11,6,-10],[-10,3,8],[2,5,13]]},
+{sky:0xffc98f,floor:0xd99a5b,size:20,boxes:[
+[-14,0,8,36,4,0xa8553a],[14,0,8,36,4,0xa8553a],[0,0,4,4,3,0x7a4a3a],
+[-6,0,8,2,.5,0x5b4a3f,3],[6,0,8,2,.5,0x5b4a3f,3],[0,-10,3,3,6,0xc46a45],
+[5,-14,3,3,2,0xc46a45],[-5,10,3,3,1.2,0xc46a45],[0,13,3,3,2.4,0xc46a45],
+[6,9,2,2,.4,0xff4fa0,0,1],[-8,-12,2,2,.4,0xff4fa0,0,1]],
+checks:[[-13,4,-8],[0,3,0],[13,4,6],[0,6,-10],[0,2.4,13],[-13,4,14]]}];
+var scene,cam=new THREE.PerspectiveCamera(70,1,.1,120),geo=new THREE.BoxGeometry(1,1,1);
+var M=MAPS[0],solids=[],others={},marker,me,mode=null,room=null,api=null,off=null;
+var code='',paused=false,pausedAt=0,keys={},yaw=0,pitch=.45,cp=0,start=0,playing=false;
+var tag={n:0,it:'',since:0},myId='',itTime=0,joined=0,COL=[0x35b8a6,0xf2c14e,0x9b6bd3,0x4a7fd6,0xff8fb1,0x8bd34a];
+function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
+$('name').value=store('n')||'Player'+Math.floor(Math.random()*90+10);
+var myCol=COL[Math.floor(Math.random()*COL.length)];
+function box(w,h,d,c,x,y,z,parent){
+ var m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color:c}));
+ m.scale.set(w,h,d);m.position.set(x,y,z);(parent||scene).add(m);return m}
+function critter(c){
+ var g=new THREE.Group(),body=box(.8,.8,.6,c,0,.55,0,g);
+ box(.65,.5,.55,c,0,1.15,0,g);
+ [-1,1].forEach(function(s){
+  box(.14,.14,.05,0x111111,s*.15,1.2,.29,g);box(.18,.3,.15,c,s*.24,1.52,0,g);box(.2,.75,.22,c,s*.52,.45,0,g)});
+ g.userData.body=body;scene.add(g);return g}
+function paint(g,it){g.children.forEach(function(m){if(m.isMesh&&m.material.color.getHex()!==0x111111)m.material.color.setHex(it?0xff2a1a:g.userData.col)})}
+function label(g,text){
+ var c=document.createElement('canvas');c.width=256;c.height=64;var x=c.getContext('2d');
+ x.font='bold 36px sans-serif';x.textAlign='center';x.lineWidth=6;x.strokeText(text,128,44);x.fillStyle='#fff';x.fillText(text,128,44);
+ var s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)}));
+ s.material.transparent=true;s.scale.set(2.4,.6,1);s.position.y=2.1;g.add(s)}
+function load(i){
+ M=MAPS[i];scene=new THREE.Scene();scene.background=new THREE.Color(M.sky);others={};
+ scene.add(new THREE.HemisphereLight(0xffffff,0x554433,.95));
+ var sun=new THREE.DirectionalLight(0xffffff,.35);sun.position.set(5,10,3);scene.add(sun);
+ var s=M.size;box(s*2,1,s*2,M.floor,0,-.5,0);solids=[];
+ M.boxes.concat([[0,-s,s*2,1,9,0x6d7b8c],[0,s,s*2,1,9,0x6d7b8c],[-s,0,1,s*2,9,0x6d7b8c],[s,0,1,s*2,9,0x6d7b8c]]).forEach(function(b){
+  var y=b[6]||0;box(b[2],b[4],b[3],b[5],b[0],y+b[4]/2,b[1]);
+  solids.push({x0:b[0]-b[2]/2,x1:b[0]+b[2]/2,y0:y,y1:y+b[4],z0:b[1]-b[3]/2,z1:b[1]+b[3]/2,pad:b[7]})});
+ marker=box(.5,2,.5,0xffee00,0,0,0);
+ var g=critter(myCol);g.userData.col=myCol;
+ me={g:g,x:0,y:0,z:5,vy:0,ground:false,sta:1,face:Math.PI}}
+function hit(x,y,z){
+ for(var i=0;i<solids.length;i++){var b=solids[i];
+  if(x+.35>b.x0&&x-.35<b.x1&&y+1.3>b.y0&&y<b.y1&&z+.35>b.z0&&z-.35<b.z1)return b}
+ return null}
+function inside(x,y,z){return solids.some(function(b){return x>b.x0&&x<b.x1&&y>b.y0&&y<b.y1&&z>b.z0&&z<b.z1})}
+function respawn(){var c=cp>0&&mode==='solo'?M.checks[cp-1]:[0,0,5];me.x=c[0];me.y=c[1]+.1;me.z=c[2];me.vy=0}
+function step(dt){
+ var f=(keys.KeyW?1:0)-(keys.KeyS?1:0),r=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+ yaw+=((keys.ArrowLeft?1:0)-(keys.ArrowRight?1:0))*2.4*dt;
+ pitch=Math.max(-.2,Math.min(1.3,pitch+((keys.ArrowUp?1:0)-(keys.ArrowDown?1:0))*1.5*dt));
+ var frozen=mode==='multi'&&tag.it===myId&&Date.now()-tag.since<2000;
+ var len=Math.hypot(f,r)||1,spd=frozen?0:(mode==='multi'&&tag.it===myId?7.4:6.5);
+ var dx=(-Math.sin(yaw)*f+Math.cos(yaw)*r)/len*spd*dt,dz=(-Math.cos(yaw)*f-Math.sin(yaw)*r)/len*spd*dt;
+ if((f||r)&&!frozen)me.face=Math.atan2(dx,dz);
+ var wall=false;
+ [[dx,0],[0,dz]].forEach(function(v){
+  var w=hit(me.x+v[0],me.y,me.z+v[1]);
+  if(w&&w.y1-me.y<=.5&&!hit(me.x+v[0],w.y1,me.z+v[1])){me.y=w.y1;w=null}
+  if(w)wall=true;else{me.x+=v[0];me.z+=v[1]}});
+ me.vy-=22*dt;
+ if(keys.Space&&!frozen){
+  if(wall&&me.sta>0){me.vy=4.8;me.sta-=dt/1.7}
+  else if(me.ground)me.vy=8.2}
+ var ny=me.y+me.vy*dt,b=hit(me.x,ny,me.z);me.ground=false;
+ if(ny<0){me.y=0;me.vy=0;me.ground=true}
+ else if(b){if(me.vy<0){me.y=b.y1;me.ground=true;me.vy=b.pad?15:0}else me.vy=0}
+ else me.y=ny;
+ if(me.ground)me.sta=1}
+function clean(p){return p&&p.g===1&&[p.x,p.y,p.z,p.r,p.tn,p.s].every(Number.isFinite)}
+function netTick(dt){
+ var peers=api.peers(),live={},ids=[],now=Date.now(),rows=[];
+ peers.forEach(function(q){if(q.sameTab)myId=q.peer});
+ if(!myId)return;
+ ids.push(myId);
+ peers.forEach(function(q){
+  var p=q.presence;if(q.sameTab||!clean(p))return;
+  live[q.peer]=1;ids.push(q.peer);
+  var o=others[q.peer],name=String(p.n||'Player').slice(0,12);
+  if(!o){o=others[q.peer]={g:critter(0),name:name};o.g.userData.col=COL.indexOf(p.c)>=0?p.c:COL[0];label(o.g,name);o.g.position.set(p.x,p.y,p.z)}
+  var k=Math.min(1,dt*12),v=o.g.position;
+  v.x+=(p.x-v.x)*k;v.y+=(p.y-v.y)*k;v.z+=(p.z-v.z)*k;o.g.rotation.y=p.r;
+  if(p.tn>tag.n||(p.tn===tag.n&&String(p.it)<tag.it))tag={n:p.tn,it:String(p.it),since:now};
+  rows.push([o.name,p.s,q.peer])});
+ Object.keys(others).forEach(function(id){if(!live[id]){scene.remove(others[id].g);delete others[id]}});
+ if(ids.length>1&&now-joined>2000){
+  if(ids.indexOf(tag.it)<0){if(myId===ids.slice().sort()[0])tag={n:tag.n+1,it:myId,since:now}}
+  else if(tag.it===myId){
+   itTime+=dt;
+   if(now-tag.since>2000)Object.keys(others).some(function(id){
+    var v=others[id].g.position;
+    if(Math.hypot(v.x-me.x,v.y-me.y,v.z-me.z)<1.1){tag={n:tag.n+1,it:id,since:now};return true}})}}
+ Object.keys(others).forEach(function(id){paint(others[id].g,id===tag.it)});
+ rows.push([$('name').value+' (you)',itTime,myId]);
+ rows.sort(function(a,b){return a[1]-b[1]});
+ $('board').textContent='Least time as it wins\n'+rows.map(function(a){return(a[2]===tag.it?'IT  ':'')+a[0]+': '+Math.floor(a[1])+'s'}).join('\n');
+ $('info').textContent='Join code: '+code+'\n'+(ids.length<2?'Waiting for friends…':tag.it===myId?(now-tag.since<2000?'You’re it! Get ready…':'You’re it! Tag someone.'):'Run away!')}
+var lastSend=0;
+function send(t){
+ if(t-lastSend<70)return;lastSend=t;
+ api.presence({g:1,n:$('name').value,c:myCol,x:+me.x.toFixed(2),y:+me.y.toFixed(2),z:+me.z.toFixed(2),r:+me.face.toFixed(2),tn:tag.n,it:tag.it,s:+itTime.toFixed(1)}).catch(function(){})}
+function practise(){
+ var c=M.checks[cp];
+ marker.visible=!!c;
+ if(c){marker.position.set(c[0],c[1]+1.2,c[2]);marker.rotation.y+=.03;
+  if(Math.hypot(me.x-c[0],me.z-c[2])<1.2&&Math.abs(me.y-c[1])<1){cp++;if(cp===M.checks.length){
+    var t=(Date.now()-start)/1000,k='best'+$('map').value,best=+store(k)||0;
+    if(!best||t<best)store(k,t.toFixed(1));start=-t}}}
+ var el=start<0?-start:(Date.now()-start)/1000,b=store('best'+$('map').value);
+ $('info').textContent=(cp<M.checks.length?'Checkpoint '+(cp+1)+' of '+M.checks.length:'Course done! Open the menu to retry')+'\nTime '+el.toFixed(1)+'s'+(b?'\nBest '+b+'s':'')}
+function leave(){if(off){api.leave().catch(function(){});off=null}api=null}
+function lock(){try{var p=$('c').requestPointerLock&&$('c').requestPointerLock();if(p&&p.catch)p.catch(function(){})}catch(e){}}
+function pause(){
+ if(!playing||paused)return;paused=true;pausedAt=Date.now();keys={};
+ $('pinfo').textContent=mode==='multi'?'Join code: '+code+'. The game keeps going while you’re paused.':'Your timer is stopped.';
+ $('pause').style.display='block'}
+function resume(){if(paused&&start>0)start+=Date.now()-pausedAt;paused=false;$('pause').style.display='none';document.activeElement.blur();lock()}
+function play(m){
+ leave();mode=m;load(+$('map').value);cp=0;start=Date.now();tag={n:0,it:'',since:0};itTime=0;myId='';
+ store('n',$('name').value);resize();
+ $('menu').style.display='none';$('hud').style.display='block';$('board').style.display=m==='multi'?'block':'none';
+ $('board').textContent='Joining…';playing=true;paused=false;keys={};document.activeElement.blur();lock();
+ if(m==='multi')room.join('tag-'+code.toLowerCase()).then(function(r){
+   if(mode!=='multi'||!playing||api){r.leave();return}
+   api=r;off=true;joined=Date.now();me.x=Math.random()*8-4;
+  }).catch(function(){$('board').textContent='Couldn’t join. Open the menu and try again.'})}
+function menu(){playing=false;paused=false;mode=null;leave();if(document.pointerLockElement)document.exitPointerLock();$('pause').style.display='none';$('menu').style.display='block';$('hud').style.display=$('board').style.display='none'}
+function resize(){ren.setPixelRatio(+$('gfx').value);ren.setSize(innerWidth,$('c').clientHeight,false);cam.aspect=innerWidth/$('c').clientHeight;cam.updateProjectionMatrix()}
+$('solo').onclick=function(){play('solo')};$('multi').onclick=function(){
+ var a='ABCDEFGHJKLMNPQRSTUVWXYZ',t='';for(var i=0;i<4;i++)t+=a[Math.floor(Math.random()*a.length)];
+ code=(+$('map').value+1)+t;play('multi')};
+$('join').onclick=function(){
+ var c=$('code').value.trim().toUpperCase();
+ if(!room)return;
+ if(!/^[12][A-Z]{4}$/.test(c)){$('net').textContent='Enter the 5-character code, like 1ABCD.';return}
+ code=c;$('map').value=String(+c[0]-1);play('multi')};
+$('resume').onclick=resume;$('back').onclick=menu;
+document.addEventListener('pointerlockchange',function(){if(!document.pointerLockElement)pause()});
+document.addEventListener('mousemove',function(e){if(playing&&!paused&&document.pointerLockElement)look(e)});
+function look(e){yaw-=e.movementX*.004;pitch=Math.max(-.2,Math.min(1.3,pitch+e.movementY*.003))}$('gfx').onchange=resize;
+$('multi').disabled=$('join').disabled=true;
+var use=window.claude&&window.claude.use?window.claude.use('room'):Promise.resolve(null);
+use.then(function(r){room=r;$('multi').disabled=$('join').disabled=!r;
+ $('net').textContent=r?'Create a game and give friends the code, or enter theirs.':'Multiplayer isn’t available in this view. Practice still works.'});
+addEventListener('keydown',function(e){
+ if(!playing||paused)return;
+ if(e.code==='Escape'){pause();return}
+ if(e.code==='KeyR')respawn();
+ keys[e.code]=true;if(/Space|Arrow/.test(e.code))e.preventDefault()});
+addEventListener('keyup',function(e){keys[e.code]=false});
+addEventListener('blur',function(){keys={}});
+var drag=false;
+$('c').onpointerdown=function(e){if(!playing||paused)return;if(!document.pointerLockElement){lock();drag=true;$('c').setPointerCapture(e.pointerId)}};
+$('c').onpointerup=$('c').onpointercancel=function(){drag=false};
+$('c').onpointermove=function(e){if(drag&&!paused&&!document.pointerLockElement)look(e)};
+addEventListener('resize',resize);
+load(0);resize();
+var last=performance.now(),acc=0;
+(function loop(t){
+ requestAnimationFrame(loop);
+ var dt=Math.min(.1,Math.max(0,(t-last||0)/1000));last=t||last;
+ if(playing){
+  if(!(paused&&mode==='solo'))acc+=dt;while(acc>=1/60){step(1/60);acc-=1/60}
+  if(mode==='solo'){if(!paused)practise()}else{marker.visible=false;if(api){netTick(dt);send(t)}}
+  $('sta').style.width=Math.max(0,me.sta*100)+'%'}
+ me.g.position.set(me.x,me.y,me.z);me.g.rotation.y=me.face;paint(me.g,mode==='multi'&&tag.it===myId&&!!myId);
+ var d=0,hx=Math.sin(yaw)*Math.cos(pitch),hy=Math.sin(pitch),hz=Math.cos(yaw)*Math.cos(pitch),ty=me.y+1.4;
+ while(d<7&&!inside(me.x+hx*(d+.3),ty+hy*(d+.3),me.z+hz*(d+.3)))d+=.3;
+ cam.position.set(me.x+hx*d,Math.max(.3,ty+hy*d),me.z+hz*d);cam.lookAt(me.x,ty,me.z);
+ ren.render(scene,cam)})();
+})();
+</script></body></html>
